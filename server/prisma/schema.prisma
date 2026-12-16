@@ -1,0 +1,118 @@
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// 角色枚舉：學生/一般教職員(USER)、維修工程師(AGENT)、系統管理員(ADMIN)
+enum Role {
+  USER
+  AGENT
+  ADMIN
+}
+
+// 工單狀態
+enum TicketStatus {
+  OPEN         // 已建立/待處理
+  IN_PROGRESS  // 處理中
+  RESOLVED     // 已修復/待驗收
+  CLOSED       // 結案
+}
+
+// 緊急程度
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// 1. 使用者模型
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  role         Role     @default(USER)
+  department   String?  // 所屬系所或辦公室 (例如：資工系、學務處)
+  phone        String?  // 聯絡電話
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // 關聯
+  ticketsCreated  Ticket[] @relation("CreatedTickets")   // 作為提報人建立的工單
+  ticketsAssigned Ticket[] @relation("AssignedTickets")  // 作為工程師被指派的工單
+  notes           Note[]   @relation("UserNotes")        // 留下的處理備註
+
+  @@map("users")
+}
+
+// 2. 報修工單模型
+model Ticket {
+  id          Int          @id @default(autoincrement())
+  title       String       @db.VarChar(150)
+  description String       @db.Text
+  location    String       // 故障地點 (例如：電資大樓 302 電腦教室 15 號機)
+  status      TicketStatus @default(OPEN)
+  priority    Priority     @default(MEDIUM)
+  
+  // 建立者 (提報者)
+  creatorId   Int          @map("creator_id")
+  creator     User         @relation("CreatedTickets", fields: [creatorId], references: [id])
+  
+  // 指派的維修工程師 (可為 null，代表尚未派案)
+  assigneeId  Int?         @map("assignee_id")
+  assignee    User?        @relation("AssignedTickets", fields: [assigneeId], references: [id])
+
+  // 關聯資產設備 (可為空，維持文字地點相容性)
+  assetId     Int?         @map("asset_id")
+  asset       Asset?       @relation(fields: [assetId], references: [id])
+
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  // 關聯工單備註
+  notes       Note[]
+
+  @@map("tickets")
+}
+
+// 3. 維修紀錄與溝通備註模型
+model Note {
+  id         Int      @id @default(autoincrement())
+  content    String   @db.Text
+  isInternal Boolean  @default(false) @map("is_internal") // 是否為內部備註 (僅 Agent/Admin 可見)
+
+  ticketId   Int      @map("ticket_id")
+  ticket     Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  authorId   Int      @map("author_id")
+  author     User     @relation("UserNotes", fields: [authorId], references: [id])
+
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("notes")
+}
+
+// 4. 電腦與設備資產模型
+model Asset {
+  id           Int      @id @default(autoincrement())
+  assetTag     String   @unique @map("asset_tag") // 財產標籤 (例如: PC-2026-302-15)
+  name         String   // 設備名稱 (例如: 教學用個人電腦)
+  classroom    String   // 所在教室/機房 (例如: 電資大樓 302)
+  seatNumber   String   @map("seat_number") // 機位編號 (例如: 15 號機)
+  ipAddress    String?  @map("ip_address") // IP 位址
+  status       String   @default("NORMAL") // NORMAL (正常), FAULTY (故障中), MAINTENANCE (維護中)
+  specInfo     String?  @map("spec_info") // 規格資訊
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // 關聯工單
+  tickets      Ticket[]
+
+  @@index([classroom, status])
+  @@map("assets")
+}
